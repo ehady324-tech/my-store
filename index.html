@@ -1,0 +1,1098 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Shop with Eyad | متجر إلكتروني مع الذكاء الاصطناعي</title>
+    <!-- تضمين Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f0f4f8;
+        }
+        /* جعل البطاقة قابلة للنقر وتفاعلية */
+        .product-card {
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+        .product-card:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 15px 30px rgba(0, 0, 0, 0.1);
+        }
+        /* تصميم المودال ليغطي الشاشة بالكامل */
+        .modal {
+            background-color: rgba(0, 0, 0, 0.6);
+            z-index: 50;
+            transition: opacity 0.3s ease;
+        }
+        .loading-spinner {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #3b82f6;
+            border-radius: 50%;
+            width: 20px;
+            height: 20px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        /* لتحديد موضع أيقونة الدردشة */
+        #chatbot-icon {
+            z-index: 1000;
+        }
+        /* لتحديد موضع نافذة الدردشة */
+        #chatbot-modal {
+            z-index: 1000;
+        }
+    </style>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'primary-color': '#3b82f6', /* Blue 500 */
+                        'secondary-color': '#10b981', /* Emerald 500 */
+                        'dark-bg': '#1f2937', /* Gray 800 */
+                    },
+                }
+            }
+        }
+
+        // =================================================================
+        //                 Gemini API Integration Setup
+        // =================================================================
+        const apiKey = ""; // API Key is automatically provided by Canvas
+        const GEMINI_API_URL = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
+
+        /**
+         * دالة للاتصال بواجهة برمجة تطبيقات Gemini مع دعم العودة الأسية (Exponential Backoff).
+         */
+        async function generateText(userPrompt, systemInstruction, maxRetries = 5) {
+            const payload = {
+                contents: [{ parts: [{ text: userPrompt }] }],
+                systemInstruction: { parts: [{ text: systemInstruction }] },
+                // لا نحتاج إلى grounding هنا لأنه سؤال إبداعي وليس بحثي
+            };
+
+            for (let attempt = 0; attempt < maxRetries; attempt++) {
+                try {
+                    const response = await fetch(GEMINI_API_URL, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+
+                    if (response.status === 429 && attempt < maxRetries - 1) {
+                        // Too many requests - wait and retry
+                        const delay = Math.pow(2, attempt) * 1000; // 1s, 2s, 4s, 8s, 16s
+                        await new Promise(resolve => setTimeout(resolve, delay));
+                        continue; 
+                    }
+
+                    if (!response.ok) {
+                        throw new Error(`API Error: ${response.statusText}`);
+                    }
+
+                    const result = await response.json();
+                    const text = result.candidates?.[0]?.content?.parts?.[0]?.text;
+                    
+                    if (!text) {
+                        throw new Error("لم يتم توليد نص صالح من النموذج.");
+                    }
+                    return text;
+
+                } catch (error) {
+                    console.error(`Attempt ${attempt + 1} failed:`, error.message);
+                    if (attempt === maxRetries - 1) {
+                        throw new Error("فشل الاتصال بواجهة برمجة تطبيقات Gemini بعد عدة محاولات.");
+                    }
+                }
+            }
+            throw new Error("فشل غير متوقع في توليد النص.");
+        }
+
+
+        // =================================================================
+        //                    E-commerce Logic
+        // =================================================================
+        
+        const products = [
+            { 
+                id: 1, 
+                name: 'سماعه airpods ORAIMO', 
+                price: 900.00, 
+                // تم تحديث الوصف ليتناسب مع المنتج
+                initialDescription: 'سماعة أذن لاسلكية، جودة صوت نقية، تقنية إلغاء الضوضاء للمكالمات (ENC)، ووضع الألعاب من ORAIMO.', 
+                // تم استخدام أول صورة مرفوعة كصورة رئيسية
+                image: 'uploaded:image-1.jpg-3367e976-dabb-41ad-b0d7-7fce4e542c93',
+                // بيانات إضافية للعرض في صفحة التفاصيل (تم تحديثها)
+                details: {
+                    model: 'Oraimo FreePods Lite (OTW-330)',
+                    color: 'أسود شفاف أنيق',
+                    battery: '40 ساعة تشغيل إجمالية (مع العلبة)',
+                    warranty: 'ضمان سنة كاملة من الوكيل المعتمد',
+                    // تم تحديث الميزات لتكون أكثر دقة
+                    features: [
+                        'تقنية ENC (إلغاء الضوضاء للمكالمات)', 
+                        'شحن سريع (10 دقائق = 120 دقيقة تشغيل)',
+                        'مقاومة للماء والعرق IPX4', 
+                        'وضع الألعاب بزمن وصول منخفض (Low-latency Game Mode)',
+                        'صوت HavyBass™ فائق الوضوح'
+                    ],
+                    // تم تعيين جميع الصور المرجعية للصور التي رفعها المستخدم
+                    images: [
+                        'image-1.jpg',
+                        'image-2.jpg',
+                        'image-3.jpg',
+                        'image-4.jpg',
+                        'image-5.jpg',
+                        'image-6.jpg',
+                        'image-7.jpg',
+                        'image-8.jpg',
+                        'image-9.jpg',
+                        'image-10.jpg',
+                        'image-11.jpg'
+                    ]
+                }
+            },
+        ];
+        
+        const CURRENCY_SYMBOL = ' ج.م'; // الرمز الموحد للعملة
+
+        // سلة المشتريات: مصفوفة من { productId, quantity }
+        let cart = [];
+
+        /**
+         * تحديث عداد سلة المشتريات في واجهة المستخدم (العدد الإجمالي).
+         * تم تحديثها لدعم الزر العائم لعملية الشراء.
+         */
+        function updateCartCount() {
+            const totalItems = cart.reduce((sum, item) => sum + item.quantity, 0);
+            const cartElement = document.getElementById('cart-count');
+            // New floating button count element
+            const floatingCount = document.getElementById('floating-checkout-count'); 
+            const floatingButton = document.getElementById('floating-checkout-btn');
+
+            if (cartElement) {
+                cartElement.textContent = totalItems;
+            }
+            
+            if (floatingCount && floatingButton) {
+                floatingCount.textContent = totalItems;
+                if (totalItems > 0) {
+                    floatingCount.classList.remove('hidden');
+                } else {
+                    floatingCount.classList.add('hidden');
+                }
+            }
+        }
+
+        /**
+         * عرض رسالة تأكيد بسيطة.
+         * @param {string} message - محتوى الرسالة.
+         * @param {string} bgColor - لون الخلفية
+         */
+        function showConfirmationMessage(message, bgColor = 'bg-secondary-color') {
+            const msgBox = document.getElementById('message-box');
+            msgBox.textContent = message;
+            // إعادة تعيين الألوان للتأكد من استخدام اللون الجديد
+            msgBox.classList.remove('hidden', 'opacity-0', 'translate-y-4', 'bg-secondary-color', 'bg-red-500', 'bg-blue-500');
+            msgBox.classList.add(bgColor, 'opacity-100', 'translate-y-0');
+            
+            setTimeout(() => {
+                msgBox.classList.add('opacity-0', 'translate-y-4');
+                msgBox.classList.remove('opacity-100', 'translate-y-0');
+                setTimeout(() => msgBox.classList.add('hidden'), 300);
+            }, 3000);
+        }
+
+        /**
+         * جلب تفاصيل المنتج بناءً على ID
+         */
+        function getProductById(id) {
+            return products.find(p => p.id === id);
+        }
+
+        /**
+         * إضافة منتج إلى سلة المشتريات.
+         */
+        function addToCart(productId) {
+            const existingItem = cart.find(item => item.productId === productId);
+            const product = getProductById(productId);
+
+            if (product) {
+                if (existingItem) {
+                    existingItem.quantity += 1;
+                } else {
+                    cart.push({ productId, quantity: 1 });
+                }
+
+                updateCartCount();
+                showConfirmationMessage(`تم إضافة ${product.name} بنجاح!`);
+                if (!document.getElementById('cart-modal').classList.contains('hidden')) {
+                    renderCartItems();
+                    // تحديث اقتراح العناصر المفقودة عند إضافة منتج
+                    generateMissingItemSuggestion(); 
+                }
+            } else {
+                console.error('المنتج غير موجود.');
+            }
+        }
+        
+        /**
+         * عرض أو إخفاء مودال سلة المشتريات.
+         */
+        function toggleCartModal() {
+            const modal = document.getElementById('cart-modal');
+            modal.classList.toggle('hidden');
+            
+            // إذا ظهر المودال، قم بتحديث المحتويات
+            if (!modal.classList.contains('hidden')) {
+                renderCartItems();
+                // إخفاء رسالة الدفع المميزة عند فتح السلة
+                const messageBox = document.getElementById('checkout-message');
+                messageBox.classList.add('hidden');
+                messageBox.innerHTML = '';
+                // تشغيل اقتراح العناصر المفقودة تلقائياً
+                generateMissingItemSuggestion();
+            }
+        }
+        
+        /**
+         * عرض أو إخفاء مودال تفاصيل المنتج. (جديد)
+         */
+        function toggleProductDetailsModal(productId = null) {
+            const modal = document.getElementById('product-details-modal');
+            if (modal.classList.contains('hidden')) {
+                if (productId !== null) {
+                    renderProductDetails(productId);
+                }
+                modal.classList.remove('hidden');
+                document.getElementById('ai-product-details-box').classList.add('hidden'); // إخفاء الملخص العائم عند فتح المودال
+            } else {
+                modal.classList.add('hidden');
+                document.getElementById('ai-product-details-box').classList.add('hidden'); // إخفاء الملخص العائم عند إغلاق المودال
+            }
+        }
+        
+        /**
+         * ملء وعرض تفاصيل المنتج داخل المودال (جديد)
+         */
+        function renderProductDetails(productId) {
+            const product = getProductById(productId);
+            if (!product) return;
+
+            // تحديث محتوى المودال
+            document.getElementById('details-name').textContent = product.name;
+            document.getElementById('details-price').textContent = `${product.price.toFixed(2)}${CURRENCY_SYMBOL}`;
+            // استخدام initialDescription في الوصف
+            document.getElementById('details-description').textContent = product.initialDescription;
+            document.getElementById('details-add-to-cart-btn').onclick = () => {
+                addToCart(product.id);
+                toggleProductDetailsModal(); // إغلاق المودال بعد الإضافة
+            };
+
+            // تحديث بيانات المواصفات
+            document.getElementById('details-model').textContent = product.details.model;
+            document.getElementById('details-color').textContent = product.details.color;
+            document.getElementById('details-battery').textContent = product.details.battery;
+            document.getElementById('details-warranty').textContent = product.details.warranty;
+            
+            // تحديث قائمة الميزات
+            const featuresList = document.getElementById('details-features');
+            featuresList.innerHTML = product.details.features.map(f => `<li class="flex items-center space-x-2 space-x-reverse"><span class="text-secondary-color">✔</span><span>${f}</span></li>`).join('');
+
+            // تحديث معرض الصور
+            const imageGallery = document.getElementById('details-image-gallery');
+            imageGallery.innerHTML = product.details.images.map(src => 
+                // تم إضافة shadow و border خفيف لتحسين شكل الصور الفاتحة
+                `<img src="${src}" alt="${product.name} - صورة" class="w-1/3 p-1 object-contain h-24 rounded-lg cursor-pointer hover:opacity-80 transition duration-150 border border-gray-300 shadow-sm" onclick="document.getElementById('details-main-image').src='${src}'">`
+            ).join('');
+            
+            // تعيين الصورة الرئيسية
+            document.getElementById('details-main-image').src = product.details.images[0];
+            document.getElementById('details-main-image').alt = product.name;
+
+            // إعادة تعيين زر AI
+            const aiButton = document.getElementById('details-ai-btn');
+            aiButton.onclick = () => generateProductDetails(product.id);
+            aiButton.innerHTML = '✨ تفاصيل شاملة (AI)';
+            aiButton.disabled = false;
+        }
+
+        /**
+         * عرض/إخفاء مودال تفاصيل الشحن
+         */
+        function toggleShippingModal() {
+            document.getElementById('shipping-modal').classList.toggle('hidden');
+            // إخفاء الملخص عند فتح المودال لأول مرة
+            document.getElementById('ai-summary-message').classList.add('hidden');
+            document.getElementById('ai-summary-message').innerHTML = '';
+
+             // إذا ظهر المودال، تحديث زر توليد الملخص في حال وجود بيانات
+             if (!document.getElementById('shipping-modal').classList.contains('hidden')) {
+                const name = document.getElementById('shipping-name').value;
+                const address = document.getElementById('shipping-address').value;
+                const generateBtn = document.getElementById('generate-summary-btn');
+                
+                // تفعيل الزر إذا كانت هناك بيانات
+                if (name && address && cart.length > 0) {
+                     generateBtn.disabled = false;
+                } else {
+                     // تعطيل الزر ووضع رسالة توضيحية إذا لم تكن البيانات كافية
+                     generateBtn.disabled = true;
+                     generateBtn.innerHTML = 'أدخل الاسم والعنوان أولاً';
+                }
+             }
+        }
+
+        /**
+         * معالجة الضغط على زر "المتابعة للدفع" في السلة
+         */
+        function handleCheckoutClick() {
+            if (cart.length === 0) {
+                showConfirmationMessage('⚠️ سلة المشتريات فارغة.', 'bg-red-500');
+                return;
+            }
+            // إظهار مودال تفاصيل الشحن
+            toggleCartModal();
+            toggleShippingModal();
+        }
+
+        /**
+         * محاكاة عملية الدفع النهائية بعد ملء التفاصيل
+         * تقوم بفتح برنامج البريد الإلكتروني مع تعبئة بيانات الطلب تلقائياً.
+         */
+        function handleFinalCheckout() {
+            const name = document.getElementById('shipping-name').value;
+            const phone = document.getElementById('shipping-phone').value;
+            const address = document.getElementById('shipping-address').value;
+            const email = document.getElementById('shipping-email').value;
+
+            if (!name || !phone || !address || !email) {
+                showConfirmationMessage('⚠️ يرجى ملء جميع حقول الشحن المطلوبة.', 'bg-red-500');
+                return;
+            }
+
+            // 1. جمع بيانات الطلب
+            let orderDetails = cart.map(item => {
+                const product = getProductById(item.productId);
+                return ` - ${product.name} (الكمية: ${item.quantity}, السعر: ${product.price.toFixed(2)}${CURRENCY_SYMBOL})`;
+            }).join('\n');
+
+            const totalAmount = cart.reduce((sum, item) => sum + (getProductById(item.productId).price * item.quantity), 0);
+            
+            // 💡 هذا هو عنوان البريد الإلكتروني المستهدف كما طلب المستخدم
+            const recipientEmail = 'ehady324@gmail.com'; 
+            
+            let emailBody = `
+طلب جديد من Shop with Eyad.
+------------------------------------
+بيانات العميل:
+الاسم: ${name}
+رقم الهاتف: ${phone}
+العنوان: ${address}
+
+------------------------------------
+تفاصيل الطلب:
+${orderDetails}
+
+------------------------------------
+الإجمالي الكلي: ${totalAmount.toFixed(2)}${CURRENCY_SYMBOL}
+------------------------------------
+يرجى التواصل مع العميل لتأكيد الطلب والشحن.
+            `.trim();
+            
+            const subject = `طلب جديد من المتجر: ${name} - إجمالي ${totalAmount.toFixed(2)}${CURRENCY_SYMBOL}`;
+
+            // 2. إنشاء رابط mailto: لتعبئة البريد الإلكتروني
+            const mailtoLink = `mailto:${recipientEmail}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(emailBody)}`;
+
+            // 3. فتح برنامج البريد الإلكتروني
+            window.location.href = mailtoLink;
+
+            // 4. محاكاة عملية الدفع الناجحة بعد فتح نافذة البريد
+
+            // إعادة تعيين السلة وإغلاق المودال
+            cart = [];
+            updateCartCount();
+            toggleShippingModal(); 
+            
+            // رسالة نجاح
+            showConfirmationMessage('✅ تم تجهيز رسالة طلبك! يرجى إكمال الإرسال عبر البريد الإلكتروني. شحن الطلب إلى: ' + address, 'bg-secondary-color');
+        }
+
+
+        /**
+         * عرض عناصر سلة المشتريات وتحديث الإجمالي.
+         */
+        function renderCartItems() {
+            const container = document.getElementById('cart-items-container');
+            const totalElement = document.getElementById('cart-total');
+            let total = 0;
+            let html = '';
+
+            if (cart.length === 0) {
+                html = '<p class="text-gray-500 text-center py-4">سلة المشتريات فارغة حالياً.</p>';
+            } else {
+                cart.forEach(item => {
+                    const product = getProductById(item.productId);
+                    if (product) {
+                        const itemTotal = product.price * item.quantity;
+                        total += itemTotal;
+                        html += `
+                            <div class="flex justify-between items-center py-3 border-b border-gray-100">
+                                <div class="flex items-center space-x-4 space-x-reverse">
+                                    <!-- تم إضافة shadow و border خفيف لتحسين رؤية الصور الفاتحة -->
+                                    <img src="${product.image}" alt="${product.name}" class="hidden sm:block w-12 h-12 object-contain rounded-md shadow-sm border border-gray-200 bg-white">
+                                    <div>
+                                        <p class="font-semibold text-gray-800">${product.name}</p>
+                                        <p class="text-sm text-gray-500">${product.price.toFixed(2)}${CURRENCY_SYMBOL} x ${item.quantity}</p>
+                                    </div>
+                                </div>
+                                <span class="font-bold text-lg text-secondary-color">${itemTotal.toFixed(2)}${CURRENCY_SYMBOL}</span>
+                            </div>
+                        `;
+                    }
+                });
+            }
+
+            container.innerHTML = html;
+            totalElement.textContent = `${total.toFixed(2)}${CURRENCY_SYMBOL}`;
+        }
+
+
+        // =================================================================
+        //                 Gemini Features Implementation
+        // =================================================================
+        
+        /**
+         * ✨ Feature 1 (New): Generates a suggestion for missing complementary items.
+         */
+        async function generateMissingItemSuggestion() {
+            const suggestionBox = document.getElementById('missing-item-suggestion');
+            const totalItems = cart.reduce((sum, item) => sum + item.quantity, 0);
+
+            if (totalItems === 0) {
+                suggestionBox.classList.add('hidden');
+                suggestionBox.innerHTML = '';
+                return;
+            }
+            
+            const product = getProductById(1);
+            const userPrompt = `لقد قام العميل بإضافة المنتج التالي إلى سلة المشتريات: ${product.name} (سماعة أذن لاسلكية). ما هي المنتجات الإضافية التكميلية (مثل إكسسوارات أو خدمات) التي يجب أن تعرضها عليه لزيادة المبيعات؟ اذكر اقتراحًا واحدًا فقط وكن موجزاً جداً. لا تزد عن جملتين.`;
+            const systemPrompt = "أنت مساعد مبيعات ذكي. مهمتك هي تحليل سلة مشتريات العميل واقتراح منتج تكميلي واحد بناءً على محتويات السلة لزيادة قيمة الطلب. يجب أن يكون ردك عبارة عن جملة واحدة فقط.";
+            
+            // عرض حالة التحميل
+            suggestionBox.classList.remove('hidden');
+            suggestionBox.innerHTML = '<div class="flex items-center justify-center p-3 text-sm text-blue-700"><span class="loading-spinner mr-2"></span> جاري توليد اقتراحات تكميلية...</div>';
+
+            try {
+                const suggestionText = await generateText(userPrompt, systemPrompt);
+                
+                suggestionBox.innerHTML = `
+                    <p class="font-bold text-blue-800 mb-1 flex items-center space-x-2 space-x-reverse">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-primary-color" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
+                        ✨ قد تحتاج أيضاً:
+                    </p>
+                    <p class="text-sm">${suggestionText.trim()}</p>
+                `;
+                
+            } catch (error) {
+                console.error("خطأ في توليد الاقتراح:", error);
+                suggestionBox.innerHTML = '<p class="text-center text-sm text-red-500">⚠️ فشل توليد الاقتراح.</p>';
+            }
+        }
+
+        /**
+         * ✨ Feature 2: Generates a creative checkout message based on cart items.
+         */
+        async function generateCheckoutMessage() {
+            if (cart.length === 0) {
+                showConfirmationMessage('السلة فارغة، أضف بعض المنتجات أولاً!', 'bg-red-500');
+                return;
+            }
+
+            const messageBox = document.getElementById('checkout-message');
+            const buttonElement = document.getElementById('generate-message-btn');
+            
+            // بناء قائمة المنتجات في السلة
+            const cartDetails = cart.map(item => {
+                const product = getProductById(item.productId);
+                return `${item.quantity} x ${product.name} (السعر: ${product.price.toFixed(2)}${CURRENCY_SYMBOL})`;
+            }).join('\n');
+
+            const userPrompt = `محتويات سلة المشتريات هي:\n${cartDetails}\n. بناءً على هذه المشتريات، قم بتوليد رسالة شكر حماسية أو اقتراح ترويجي قصير (كحد أقصى 3 جمل) موجه للعميل. استخدم لهجة ودودة.`;
+            const systemPrompt = "أنت مساعد تسويقي إبداعي لمتجر 'Shop with Eyad'. مهمتك هي توليد رسالة مخصصة للعميل بناءً على محتويات سلة المشتريات الخاصة به.";
+            
+            // عرض حالة التحميل
+            buttonElement.disabled = true;
+            buttonElement.innerHTML = '<span class="loading-spinner"></span> <span class="mr-2">جاري التوليد...</span>';
+            messageBox.innerHTML = '<p class="text-center text-gray-500">جاري تحليل سلة المشتريات وتوليد رسالتك المميزة...</p>';
+            messageBox.classList.remove('hidden');
+
+            try {
+                const generatedMessage = await generateText(userPrompt, systemPrompt);
+                
+                messageBox.innerHTML = `<p class="font-semibold text-blue-800">رسالة Shop with Eyad الخاصة بك:</p><p class="mt-1">${generatedMessage.trim()}</p>`;
+                showConfirmationMessage('✨ تم توليد الرسالة بنجاح!', 'bg-blue-500');
+                
+            } catch (error) {
+                console.error("خطأ في توليد الرسالة:", error);
+                messageBox.innerHTML = '<p class="text-center text-red-500">فشل التوليد. يُرجى التحقق من اتصالك والمحاولة مرة أخرى.</p>';
+                showConfirmationMessage('⚠️ فشل التوليد. حاول مجدداً.', 'bg-red-500');
+            } finally {
+                buttonElement.disabled = false;
+                buttonElement.innerHTML = '✨ توليد رسالة سلة مميزة';
+            }
+        }
+
+        /**
+         * ✨ Feature 3: Generates a final order summary for the client.
+         */
+        async function generateOrderSummary() {
+            const name = document.getElementById('shipping-name').value;
+            const address = document.getElementById('shipping-address').value;
+            const totalAmount = cart.reduce((sum, item) => sum + (getProductById(item.productId).price * item.quantity), 0);
+            
+            if (cart.length === 0) {
+                showConfirmationMessage('⚠️ السلة فارغة!', 'bg-red-500');
+                return;
+            }
+            if (!name || !address) {
+                showConfirmationMessage('⚠️ يرجى ملء الاسم والعنوان أولاً لإنشاء الملخص.', 'bg-red-500');
+                return;
+            }
+
+            const summaryBox = document.getElementById('ai-summary-message');
+            const buttonElement = document.getElementById('generate-summary-btn');
+
+            // 1. بناء الطلب
+            const itemNames = cart.map(item => getProductById(item.productId).name).join(' و ');
+
+            const userPrompt = `لدينا طلب من العميل ${name} بقيمة إجمالية ${totalAmount.toFixed(2)}${CURRENCY_SYMBOL}. الطلب يتضمن: ${itemNames}. عنوان الشحن هو: ${address}. قم بتوليد جملتين فقط: الأولى تؤكد الطلب والوجهة، والثانية رسالة شكر حماسية.`;
+            const systemPrompt = "أنت مساعد مبيعات احترافي ولطيف. مهمتك هي توليد ملخص نهائي للطلب للعميل قبل أن يرسله، يجب أن تكون الإجابة قصيرة جداً ومطمئنة.";
+            
+            // عرض حالة التحميل
+            buttonElement.disabled = true;
+            buttonElement.innerHTML = '<span class="loading-spinner"></span> <span class="mr-2">جاري التوليد...</span>';
+            summaryBox.innerHTML = '<p class="text-center text-gray-500">جاري تحليل بيانات الشحن...</p>';
+            summaryBox.classList.remove('hidden');
+
+            try {
+                const generatedMessage = await generateText(userPrompt, systemPrompt);
+                
+                summaryBox.innerHTML = `<p class="font-semibold text-lg text-secondary-color border-b pb-2 mb-2">ملخص الطلب:</p><p>${generatedMessage.trim()}</p>`;
+                
+            } catch (error) {
+                console.error("خطأ في توليد الملخص:", error);
+                summaryBox.innerHTML = '<p class="text-center text-red-500">⚠️ فشل التوليد. يُرجى المحاولة لاحقاً.</p>';
+            } finally {
+                buttonElement.disabled = false;
+                buttonElement.innerHTML = '✨ توليد ملخص الطلب';
+            }
+        }
+        
+        /**
+         * ✨ Feature 4: Generates detailed product info on demand. (Moved and Re-purposed from the card button)
+         */
+        async function generateProductDetails(productId) {
+            const product = getProductById(productId);
+            if (!product) return;
+
+            // إخفاء الملخص القديم
+            document.getElementById('ai-product-details-box').classList.add('hidden');
+
+            const buttonElement = document.getElementById('details-ai-btn'); // تم تغيير معرف الزر
+            
+            // 1. جمع بيانات المنتج
+            const productDetails = `الاسم: ${product.name}\nالسعر: ${product.price.toFixed(2)}${CURRENCY_SYMBOL}\nالوصف الأولي: ${product.initialDescription}\nالموديل: ${product.details.model}\nالميزات: ${product.details.features.join(', ')}.`;
+
+            const userPrompt = `بناءً على تفاصيل المنتج التالية، قم بتوليد وصف مفصل وشامل للمستهلك (بحد أقصى 5 جمل). ركز على الفوائد والابتكار التقني في هذا المنتج:\n${productDetails}`;
+            const systemPrompt = "أنت خبير تقني ومسوق بارع. مهمتك هي كتابة مراجعات تقنية دقيقة ولكنها جذابة للغاية للمنتجات، واستخدام الأرقام والحقائق لتعزيز الثقة.";
+            
+            // عرض حالة التحميل (نستخدم صندوق الرسالة العائمة)
+            buttonElement.disabled = true;
+            buttonElement.innerHTML = '<span class="loading-spinner"></span> <span class="mr-2">جاري توليد التفاصيل...</span>';
+            
+            // تجهيز الملخص في رسالة عائمة طويلة
+            const loadingHtml = `<div class="p-6 bg-blue-50 border border-blue-300 rounded-xl shadow-lg flex justify-between items-start">
+                                    <h3 class="text-xl font-bold text-blue-800 mb-3">جاري توليد المواصفات الإضافية...</h3>
+                                </div>`;
+            document.getElementById('ai-product-details-content').innerHTML = loadingHtml;
+            document.getElementById('ai-product-details-box').classList.remove('hidden');
+
+
+            try {
+                const generatedMessage = await generateText(userPrompt, systemPrompt);
+                
+                // عرض النتيجة النهائية
+                const finalHtml = `<div class="p-6 bg-green-50 border border-green-300 rounded-xl shadow-lg">
+                                    <h3 class="text-xl font-bold text-secondary-color mb-3">✅ مواصفات المنتج الشاملة (AI):</h3>
+                                    <p class="text-gray-700 whitespace-pre-wrap">${generatedMessage.trim()}</p>
+                                </div>`;
+                document.getElementById('ai-product-details-content').innerHTML = finalHtml;
+                
+            } catch (error) {
+                console.error("خطأ في توليد الملخص:", error);
+                const errorHtml = `<div class="p-6 bg-red-50 border border-red-300 rounded-xl shadow-lg">
+                                    <h3 class="text-xl font-bold text-red-700 mb-3">⚠️ فشل توليد التفاصيل!</h3>
+                                    <p class="text-gray-700">عذراً، حدث خطأ أثناء الاتصال بالذكاء الاصطناعي. يرجى المحاولة مرة أخرى.</p>
+                                </div>`;
+                document.getElementById('ai-product-details-content').innerHTML = errorHtml;
+
+            } finally {
+                buttonElement.disabled = false;
+                buttonElement.innerHTML = '✨ تفاصيل شاملة (AI)';
+            }
+        }
+
+
+        // =================================================================
+        //                 Chatbot Implementation
+        // =================================================================
+
+        function toggleChatbot() {
+            document.getElementById('chatbot-modal').classList.toggle('hidden');
+        }
+
+        /**
+         * لإضافة رسالة إلى سجل الدردشة.
+         * @param {string} text - محتوى الرسالة.
+         * @param {string} sender - 'user' أو 'ai'.
+         */
+        function appendMessage(text, sender) {
+            const chatHistory = document.getElementById('chat-history');
+            const isUser = sender === 'user';
+            
+            const messageDiv = document.createElement('div');
+            messageDiv.className = `flex ${isUser ? 'justify-end' : 'justify-start'}`;
+            
+            const contentDiv = document.createElement('div');
+            contentDiv.className = `p-3 rounded-xl max-w-[80%] shadow-md ${
+                isUser 
+                    ? 'bg-secondary-color text-white rounded-br-none' 
+                    : 'bg-blue-100 text-blue-800 rounded-bl-none'
+            }`;
+            
+            // استخدام innerText لتجنب حقن HTML
+            contentDiv.innerText = text; 
+
+            messageDiv.appendChild(contentDiv);
+            chatHistory.appendChild(messageDiv);
+            
+            // التمرير لأسفل تلقائياً
+            chatHistory.scrollTop = chatHistory.scrollHeight;
+        }
+
+        /**
+         * إرسال رسالة المستخدم إلى المساعد الافتراضي.
+         */
+        async function handleChatSubmit() {
+            const input = document.getElementById('chat-input');
+            const message = input.value.trim();
+            const sendButton = document.getElementById('chat-send-btn');
+
+            if (!message) return;
+
+            // 1. عرض رسالة المستخدم
+            appendMessage(message, 'user');
+            input.value = ''; // مسح حقل الإدخال
+            
+            // 2. تجميد الإدخال وعرض حالة التحميل
+            sendButton.disabled = true;
+            sendButton.innerHTML = '<span class="loading-spinner w-5 h-5"></span>'; 
+            
+            const loadingMsg = document.createElement('div');
+            loadingMsg.id = 'ai-loading-indicator';
+            loadingMsg.className = 'flex justify-start';
+            loadingMsg.innerHTML = '<div class="bg-blue-100 text-blue-800 p-3 rounded-xl rounded-bl-none max-w-[80%] shadow-md flex items-center"><span class="loading-spinner mr-2"></span> جاري الرد...</div>';
+            document.getElementById('chat-history').appendChild(loadingMsg);
+            document.getElementById('chat-history').scrollTop = document.getElementById('chat-history').scrollHeight;
+
+
+            const product = getProductById(1); // منتج السماعة
+            const systemPrompt = `أنت مساعد مبيعات افتراضي وودود لمتجر 'Shop with Eyad'. مهمتك هي الإجابة على استفسارات العملاء حول المنتج الوحيد المتاح حالياً: ${product.name}. مواصفاته هي: ${product.initialDescription} والسعر هو ${product.price}${CURRENCY_SYMBOL}. يجب أن تكون إجاباتك موجزة وودودة ومحفزة للشراء، ولا تتجاوز 4 جمل.`;
+            
+            try {
+                const responseText = await generateText(message, systemPrompt);
+                
+                // 3. إزالة مؤشر التحميل وعرض رد الذكاء الاصطناعي
+                document.getElementById('chat-history').removeChild(loadingMsg);
+                appendMessage(responseText, 'ai');
+
+            } catch (error) {
+                // 3. إزالة مؤشر التحميل وعرض رسالة الخطأ
+                const loadingElement = document.getElementById('ai-loading-indicator');
+                if (loadingElement) {
+                    document.getElementById('chat-history').removeChild(loadingElement);
+                }
+                appendMessage('عذراً، حدث خطأ في الاتصال بالمساعد الافتراضي. يرجى المحاولة لاحقاً.', 'ai');
+                console.error("Chatbot Error:", error);
+            } finally {
+                // 4. إعادة زر الإرسال للحالة الأصلية
+                sendButton.disabled = false;
+                sendButton.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                </svg>`;
+            }
+        }
+        
+        // دالة تحميل الصورة المرفوعة
+        function handleImageUpload(event) {
+            const file = event.target.files[0];
+            if (file) {
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    const imgElement = document.getElementById('uploaded-banner-image');
+                    imgElement.src = e.target.result;
+                    imgElement.alt = "صورة بانر مخصصة";
+                    showConfirmationMessage('✅ تم رفع الصورة بنجاح!');
+                };
+                reader.readAsDataURL(file);
+            }
+        }
+
+
+        // تشغيل الدالة للتأكد من أن العداد يبدأ من صفر عند التحميل
+        window.onload = updateCartCount;
+    </script>
+</head>
+<body class="p-4 sm:p-8">
+
+    <!-- رسالة التأكيد العائمة -->
+    <div id="message-box" 
+        class="hidden fixed top-4 left-1/2 transform -translate-x-1/2 text-white px-6 py-3 rounded-lg shadow-xl z-50 transition-all duration-300 ease-out opacity-0 translate-y-4">
+        تمت الإضافة بنجاح!
+    </div>
+    
+    <!-- صندوق رسالة تفاصيل المنتج العائمة (للملخص الطويل) -->
+    <div id="ai-product-details-box" 
+        class="hidden fixed top-4 left-1/2 transform -translate-x-1/2 w-11/12 max-w-lg shadow-2xl z-50 transition-all duration-300">
+         <div class="relative">
+             <button onclick="document.getElementById('ai-product-details-box').classList.add('hidden')"
+                     class="absolute top-2 left-2 text-gray-400 hover:text-gray-600 z-10 p-2 rounded-full bg-white/70">
+                 <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                     <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                 </svg>
+             </button>
+             <div id="ai-product-details-content" class="rounded-xl overflow-hidden">
+                 <!-- محتوى الملخص يظهر هنا -->
+             </div>
+         </div>
+    </div>
+
+    <!-- رأس الصفحة (Header) - شريط التنقل -->
+    <header class="flex justify-between items-center p-4 bg-white shadow-lg rounded-xl mb-8">
+        <h1 class="text-2xl font-extrabold text-primary-color">
+            Shop with <span class="text-secondary-color">Eyad</span>
+        </h1>
+        
+        <!-- أيقونة سلة المشتريات - عند الضغط عليها تظهر القائمة -->
+        <button onclick="toggleCartModal()" class="relative p-2 bg-gray-100 rounded-full hover:bg-gray-200 transition duration-150">
+            <!-- أيقونة سلة المشتريات (SVG) -->
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-gray-700" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z" />
+            </svg>
+            <!-- عداد العناصر في السلة -->
+            <span id="cart-count" class="absolute top-0 right-0 inline-flex items-center justify-center px-2 py-1 text-xs font-bold leading-none text-red-100 transform translate-x-1/2 -translate-y-1/2 bg-red-600 rounded-full">
+                0
+            </span>
+        </button>
+    </header>
+
+    <!-- *** مودال تفاصيل المنتج (Product Details Modal) - جديد *** -->
+    <div id="product-details-modal" class="modal hidden fixed inset-0 flex items-center justify-center p-4" onclick="if(event.target.id === 'product-details-modal') toggleProductDetailsModal()">
+        <div class="bg-white w-full max-w-4xl max-h-[90vh] overflow-y-auto rounded-xl shadow-2xl p-6 transform transition-all duration-300">
+            <div class="flex justify-between items-start border-b pb-4 mb-4">
+                <h3 id="details-name" class="text-3xl font-extrabold text-gray-800">تفاصيل المنتج</h3>
+                <button onclick="toggleProductDetailsModal()" class="text-gray-400 hover:text-gray-600">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                </button>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                <!-- عمود الصور -->
+                <div>
+                    <!-- الصورة الرئيسية -->
+                    <img id="details-main-image" src="" alt="" class="w-full h-80 object-contain bg-white rounded-lg shadow-md mb-4 border border-gray-300">
+                    
+                    <!-- معرض الصور المصغرة -->
+                    <div id="details-image-gallery" class="flex justify-start space-x-2 space-x-reverse overflow-x-auto pb-2">
+                        <!-- تُملأ بالصور المصغرة -->
+                    </div>
+                    
+                    <!-- زر تفاصيل AI في مودال التفاصيل -->
+                    <button onclick="generateProductDetails(1)"
+                        id="details-ai-btn"
+                        class="w-full mt-4 bg-blue-500 text-white font-semibold py-2 px-4 rounded-lg hover:bg-blue-600 transition duration-150 transform hover:scale-[1.01] flex items-center justify-center space-x-2 space-x-reverse">
+                        <span>✨ تفاصيل شاملة (AI)</span>
+                    </button>
+                </div>
+
+                <!-- عمود التفاصيل والمواصفات -->
+                <div>
+                    <span id="details-price" class="text-4xl font-extrabold text-primary-color block mb-4">0.00 ج.م</span>
+                    
+                    <p id="details-description" class="text-gray-600 mb-6 border-b pb-4">وصف مختصر.</p>
+                    
+                    <h4 class="text-xl font-bold text-gray-800 mb-3">المواصفات الرئيسية:</h4>
+                    <ul class="text-gray-700 space-y-2">
+                        <li><span class="font-semibold">الموديل:</span> <span id="details-model"></span></li>
+                        <li><span class="font-semibold">اللون:</span> <span id="details-color"></span></li>
+                        <li><span class="font-semibold">البطارية:</span> <span id="details-battery"></span></li>
+                        <li><span class="font-semibold">الضمان:</span> <span id="details-warranty"></span></li>
+                    </ul>
+                    
+                    <h4 class="text-xl font-bold text-gray-800 mt-6 mb-3">الميزات الإضافية:</h4>
+                    <ul id="details-features" class="grid grid-cols-1 md:grid-cols-2 gap-2 text-gray-700">
+                        <!-- تُملأ بالميزات -->
+                    </ul>
+                    
+                    <button id="details-add-to-cart-btn"
+                            class="w-full mt-8 bg-secondary-color text-white font-bold py-3 rounded-lg hover:bg-emerald-600 transition duration-150 transform hover:scale-[1.01]">
+                        أضف إلى السلة
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+    <!-- *** نهاية مودال تفاصيل المنتج *** -->
+
+    <!-- *** مودال سلة المشتريات (Cart Modal) *** -->
+    <div id="cart-modal" class="modal hidden fixed inset-0 flex items-center justify-center p-4" onclick="if(event.target.id === 'cart-modal') toggleCartModal()">
+        
+        <div class="bg-white w-full max-w-lg rounded-xl shadow-2xl p-6 transform transition-all duration-300 sm:p-8">
+            <div class="flex justify-between items-center border-b pb-4 mb-4">
+                <h3 class="text-2xl font-extrabold text-gray-800">سلة المشتريات</h3>
+                <button onclick="toggleCartModal()" class="text-gray-400 hover:text-gray-600">
+                    <!-- أيقونة إغلاق (X) -->
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                </button>
+            </div>
+            
+            <!-- قائمة المنتجات في السلة -->
+            <div id="cart-items-container" class="max-h-80 overflow-y-auto mb-4">
+                <!-- سيتم ملء المحتوى هنا بواسطة JavaScript (renderCartItems) -->
+            </div>
+            
+            <!-- الإجمالي الكلي -->
+            <div class="flex justify-between items-center pt-4 border-t border-gray-200">
+                <span class="text-xl font-bold text-gray-700">الإجمالي الكلي:</span>
+                <span id="cart-total" class="text-3xl font-extrabold text-primary-color">0.00 ج.م</span>
+            </div>
+
+            <!-- *** منطقة اقتراح العناصر المفقودة (جديد) *** -->
+            <div id="missing-item-suggestion" class="mt-4 p-3 bg-blue-50 border border-blue-200 rounded-lg text-sm text-gray-700 hidden">
+                <!-- الاقتراحات تظهر هنا بواسطة generateMissingItemSuggestion() -->
+            </div>
+            
+            <!-- منطقة عرض رسالة الذكاء الاصطناعي (توليد رسالة مميزة) -->
+            <div id="checkout-message" class="mt-4 p-3 bg-blue-50 border border-blue-200 rounded-lg text-sm text-gray-700 hidden">
+                <!-- Message will be displayed here -->
+            </div>
+
+            <!-- زر توليد رسالة مميزة بالذكاء الاصطناعي -->
+            <button onclick="generateCheckoutMessage()"
+                    id="generate-message-btn"
+                    class="w-full mt-4 bg-purple-500 text-white font-bold py-3 rounded-lg hover:bg-purple-600 transition duration-150 transform hover:scale-[1.01] flex items-center justify-center space-x-2 space-x-reverse">
+                <span>✨ توليد رسالة سلة مميزة</span>
+            </button>
+
+            <!-- زر الدفع الفوري (تم استبداله بزر Checkout Click) -->
+            <button onclick="handleCheckoutClick()"
+                    class="w-full mt-2 bg-secondary-color text-white font-bold py-3 rounded-lg hover:bg-emerald-600 transition duration-150 transform hover:scale-[1.01]">
+                المتابعة للدفع
+            </button>
+        </div>
+    </div>
+    <!-- *** نهاية مودال سلة المشتريات *** -->
+    
+    <!-- *** مودال تفاصيل الشحن (Shipping Details Modal) - مُعاد إضافته *** -->
+    <div id="shipping-modal" class="modal hidden fixed inset-0 flex items-center justify-center p-4" onclick="if(event.target.id === 'shipping-modal') toggleShippingModal()">
+        <div class="bg-white w-full max-w-lg rounded-xl shadow-2xl p-6 transform transition-all duration-300 sm:p-8">
+            <div class="flex justify-between items-center border-b pb-4 mb-4">
+                <h3 class="text-2xl font-extrabold text-gray-800">تفاصيل الشحن والدفع</h3>
+                <button onclick="toggleShippingModal()" class="text-gray-400 hover:text-gray-600">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                </button>
+            </div>
+            
+            <p class="text-gray-600 mb-4">يرجى ملء بيانات الشحن لإتمام طلبك.</p>
+
+            <form onsubmit="event.preventDefault(); handleFinalCheckout()" class="space-y-4">
+                <div>
+                    <label for="shipping-name" class="block text-sm font-medium text-gray-700 mb-1">الاسم الكامل:</label>
+                    <input type="text" id="shipping-name" required
+                            oninput="if(this.value && document.getElementById('shipping-address').value && cart.length > 0) document.getElementById('generate-summary-btn').disabled = false; else document.getElementById('generate-summary-btn').disabled = true;"
+                           class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-primary-color focus:border-primary-color transition duration-150"
+                           placeholder="أدخل اسمك هنا">
+                </div>
+                <!-- حقل البريد الإلكتروني المضاف حديثاً -->
+                <div>
+                    <label for="shipping-email" class="block text-sm font-medium text-gray-700 mb-1">البريد الإلكتروني:</label>
+                    <input type="email" id="shipping-email" required
+                           class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-primary-color focus:border-primary-color transition duration-150"
+                           placeholder="example@email.com">
+                </div>
+                <div>
+                    <label for="shipping-phone" class="block text-sm font-medium text-gray-700 mb-1">رقم الهاتف:</label>
+                    <input type="tel" id="shipping-phone" required
+                           class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-primary-color focus:border-primary-color transition duration-150"
+                           placeholder="01xxxxxxxxx">
+                </div>
+                <div>
+                    <label for="shipping-address" class="block text-sm font-medium text-gray-700 mb-1">العنوان التفصيلي:</label>
+                    <textarea id="shipping-address" rows="3" required
+                              oninput="if(this.value && document.getElementById('shipping-name').value && cart.length > 0) document.getElementById('generate-summary-btn').disabled = false; else document.getElementById('generate-summary-btn').disabled = true;"
+                              class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-primary-color focus:border-primary-color transition duration-150"
+                              placeholder="الشارع، الحي، المدينة"></textarea>
+                </div>
+                
+                <!-- الملخص الذكي (AI Summary) -->
+                <button type="button" onclick="generateOrderSummary()"
+                        id="generate-summary-btn" disabled
+                        class="w-full bg-blue-500 text-white font-bold py-2 rounded-lg hover:bg-blue-600 transition duration-150 flex items-center justify-center space-x-2 space-x-reverse mt-4 disabled:bg-gray-400 disabled:cursor-not-allowed">
+                    <span>✨ توليد ملخص الطلب</span>
+                </button>
+                
+                <!-- صندوق عرض الملخص -->
+                <div id="ai-summary-message" class="mt-3 p-3 bg-green-50 border border-green-300 rounded-lg text-gray-700 hidden">
+                    <!-- الملخص يظهر هنا -->
+                </div>
+                
+                <p class="text-sm text-red-500 pt-2">ملاحظة: عند الضغط على الزر، سيتم فتح برنامج البريد الإلكتروني الخاص بك لإرسال تفاصيل الطلب.</p>
+
+              
+                  <button type="submit"        class="w-full bg-secondary-color text-white font-bold py-3 rounded-lg hover:bg-emerald-600 transition duration-150 transform hover:scale-[1.01] mt-4">
+                    تأكيد الطلب والإرسال عبر البريد
+                </button>
+            </form>
+        </div>
+    </div>
+    <!-- *** نهاية مودال تفاصيل الشحن *** -->
+
+    <!-- القسم الرئيسي - قائمة المنتجات -->
+    <main>
+
+        <!-- *** منطقة البانر الترويجي *** -->
+        <div class="mb-10 p-6 bg-white rounded-xl shadow-lg border border-gray-200 text-center">
+            <h3 class="text-xl font-bold text-gray-700 mb-4">صورة العرض الترويجي الرئيسية</h3>
+            
+            <!-- تم تغيير صورة البانر من الشعار إلى صورة منتج أكثر جاذبية -->
+            <img id="uploaded-banner-image" 
+                 src="uploaded:image-9.jpg-7dcd82ab-df6e-49f0-b132-2044846a11cf" 
+                 alt="سماعة ORAIMO"
+                 class="w-full max-h-80 object-contain rounded-lg mb-4 mx-auto border-4 border-primary-color/50 shadow-lg">
+
+            <!-- مدخل الملف المخفي -->
+            <input type="file" id="image-upload-input" accept="image/*" class="hidden" onchange="handleImageUpload(event)">
+            
+            <!-- الزر الذي يفعّل مدخل الملف (الزر الموجود داخل البانر) -->
+            <button onclick="document.getElementById('image-upload-input').click()"
+                    class="bg-primary-color hover:bg-blue-700 text-white font-semibold py-2 px-6 rounded-lg transition duration-150 transform hover:scale-105">
+                اختيار ورفع صورة أخرى
+            </button>
+        </div>
+        <!-- *** نهاية منطقة البانر *** -->
+
+        <h2 class="text-3xl font-bold text-gray-800 mb-6 text-center sm:text-right">منتجنا المميز</h2>
+        
+        <!-- شبكة المنتجات (Responsive Grid) -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-8">
+
+            <!-- المنتج 1: سماعه airpods ORAIMO -->
+            <div class="product-card bg-white rounded-xl shadow-lg overflow-hidden border border-gray-100" onclick="toggleProductDetailsModal(1)">
+                <!-- تم استخدام الصورة المرفوعة هنا للمنتج -->
+                <img src="image-1.jpg"
+                    alt="سماعه airpods ORAIMO" 
+                    class="w-full h-48 object-contain bg-white p-2 shadow-inner border border-gray-200"> <!-- تم إضافة shadow-inner و border -->
+                <div class="p-5">
+                    <h3 class="text-xl font-bold text-gray-900 mb-2">سماعه airpods ORAIMO</h3>
+                    <!-- تم تحديث الوصف هنا -->
+                    <p class="text-gray-500 text-sm mb-4" id="desc-1">سماعة أذن لاسلكية، جودة صوت نقية، تقنية إلغاء الضوضاء للمكالمات (ENC)، ووضع الألعاب من ORAIMO.</p>
+                    <div class="flex justify-between items-center mb-2">
+                        <span class="text-2xl font-extrabold text-primary-color">900 ج.م</span>
+                    </div>
+                    
+                    <!-- تم منع propagation لزر "أضف للسلة" لتجنب فتح مودال التفاصيل -->
+                    <button onclick="event.stopPropagation(); addToCart(1)"
+                            class="w-full mt-2 bg-secondary-color text-white font-semibold py-2 px-4 rounded-lg hover:bg-emerald-600 transition duration-150">
+                        أضف إلى السلة
+                    </button>
+                </div>
+            </div>
+
+        </div>
+    </main>
+    
+    <!-- تذييل الصفحة (Footer) -->
+    <footer class="mt-12 p-4 text-center text-gray-600 border-t border-gray-200">
+        <p>&copy; 2025 Shop with Eyad. جميع الحقوق محفوظة.</p>
+    </footer>
+
+    <!-- *** 💸 Floating Checkout Button (Bottom Right) - Replaced Image Upload *** -->
+    <button onclick="handleCheckoutClick()" id="floating-checkout-btn" 
+            class="fixed bottom-6 right-6 p-4 bg-secondary-color text-white rounded-xl shadow-2xl hover:bg-emerald-600 transition duration-300 z-40 transform hover:scale-105 flex items-center space-x-2 space-x-reverse">
+        <!-- Checkout Icon (Shopping bag with arrow) -->
+        <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-shopping-cart-check"><path d="m5 3 2 4 10 20 4-15H5"/><circle cx="10" cy="20" r="1"/><circle cx="19" cy="20" r="1"/><path d="M12 10v7"/><path d="m14 15-2 2-2-2"/></svg>
+        <span class="hidden sm:inline-block font-semibold">إتمام عملية الشراء</span>
+         <!-- Floating Cart Count Badge -->
+         <span id="floating-checkout-count" class="absolute top-0 right-0 inline-flex items-center justify-center px-2 py-1 text-xs font-bold leading-none text-red-100 transform translate-x-1/2 -translate-y-1/2 bg-red-600 rounded-full hidden">
+            0
+        </span>
+    </button>
+    
+    <!-- *** 💡 Virtual Sales Assistant Chat Widget (Floating) *** -->
+    <button onclick="toggleChatbot()" id="chatbot-icon" 
+            class="fixed bottom-6 left-6 p-4 bg-primary-color text-white rounded-full shadow-2xl hover:bg-blue-700 transition duration-300 z-40 transform hover:scale-110">
+        <!-- Chat Icon (Lucide/SVG) -->
+        <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-message-square"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+    </button>
+
+    <!-- *** Chatbot Modal *** -->
+    <div id="chatbot-modal" class="hidden fixed bottom-6 left-6 w-11/12 max-w-sm h-[80vh] max-h-[500px] bg-white rounded-xl shadow-2xl z-40 flex flex-col transition-all duration-300">
+        <div class="p-4 bg-primary-color text-white rounded-t-xl flex justify-between items-center">
+            <h4 class="text-lg font-bold">✨ مساعد المبيعات الافتراضي</h4>
+            <button onclick="toggleChatbot()" class="text-white opacity-80 hover:opacity-100">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+            </button>
+        </div>
+        
+        <!-- Chat History Container -->
+        <div id="chat-history" class="flex-grow p-4 overflow-y-auto space-y-4 border-b border-gray-100 bg-gray-50">
+            <!-- Initial Message -->
+            <div class="flex justify-start">
+                <div class="bg-blue-100 text-blue-800 p-3 rounded-xl rounded-bl-none max-w-[80%] shadow-md">
+                    مرحباً! أنا مساعدك الافتراضي في Shop with Eyad. كيف يمكنني مساعدتك في اتخاذ قرارك بخصوص **سماعه airpods ORAIMO**؟ (مثال: ما هي مدة الضمان؟)
+                </div>
+            </div>
+        </div>
+
+        <!-- Input Area -->
+        <div class="p-4 flex items-center">
+            <input type="text" id="chat-input" placeholder="اكتب سؤالك هنا..." 
+                   class="flex-grow px-4 py-2 border border-gray-300 rounded-lg focus:ring-primary-color focus:border-primary-color transition duration-150 ml-2"
+                   onkeydown="if(event.key === 'Enter') handleChatSubmit()">
+            <button onclick="handleChatSubmit()" id="chat-send-btn" 
+                    class="bg-secondary-color text-white p-3 rounded-lg hover:bg-emerald-600 transition duration-150 disabled:bg-gray-400">
+                <!-- Send Icon (Checkmark used for simplicity, can be replaced by an arrow) -->
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+                </svg>
+            </button>
+        </div>
+    </div>
+
+</body>
+</html>
